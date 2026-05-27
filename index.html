@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fire Tech Productions — Inventory Scanner</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f0f2f5; color: #222; min-height: 100vh; }
+
+  /* HEADER */
+  header {
+    background: #1a3c5e;
+    color: white;
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+  }
+  .header-left { display: flex; align-items: center; gap: 14px; }
+  .logo-mark {
+    width: 38px; height: 38px; background: #e85d04; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px; font-weight: 800; color: white; letter-spacing: -1px;
+  }
+  header h1 { font-size: 18px; font-weight: 700; }
+  header p  { font-size: 12px; opacity: 0.65; margin-top: 1px; }
+  #session-time { font-size: 12px; opacity: 0.55; }
+
+  /* STATS BAR */
+  .stats-bar {
+    background: white;
+    border-bottom: 1px solid #dde0e6;
+    display: flex;
+  }
+  .stat {
+    flex: 1; text-align: center; padding: 14px 8px;
+    border-right: 1px solid #eee;
+  }
+  .stat:last-child { border-right: none; }
+  .stat-value { font-size: 32px; font-weight: 800; color: #1a3c5e; line-height: 1; }
+  .stat-value.orange { color: #e85d04; }
+  .stat-value.green  { color: #28a745; }
+  .stat-value.red    { color: #dc3545; }
+  .stat-label { font-size: 11px; color: #888; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.04em; }
+
+  /* MODE BANNER */
+  #modeBanner {
+    padding: 8px 24px;
+    font-size: 13px; font-weight: 700; text-align: center;
+    letter-spacing: 0.04em; transition: all 0.2s;
+  }
+  #modeBanner.add-mode      { background: #d4edda; color: #155724; }
+  #modeBanner.subtract-mode { background: #f8d7da; color: #721c24; }
+
+  /* SCANNER INPUT */
+  .scanner-section {
+    background: white;
+    padding: 12px 24px;
+    border-bottom: 1px solid #dde0e6;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  /* MODE TOGGLE */
+  .mode-toggle {
+    display: flex;
+    border-radius: 7px;
+    overflow: hidden;
+    border: 2px solid #28a745;
+    flex-shrink: 0;
+    transition: border-color 0.2s;
+  }
+  .mode-toggle.subtract-active { border-color: #dc3545; }
+  .mode-btn {
+    padding: 9px 18px;
+    border: none; cursor: pointer;
+    font-size: 13px; font-weight: 800;
+    letter-spacing: 0.03em;
+    transition: all 0.15s;
+    background: white; color: #aaa;
+  }
+  .mode-btn.add-btn.active    { background: #28a745; color: white; }
+  .mode-btn.sub-btn.active    { background: #dc3545; color: white; }
+  .mode-btn:not(.active):hover { background: #f5f5f5; color: #555; }
+
+  .scan-label {
+    font-size: 12px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: #555; white-space: nowrap; flex-shrink: 0;
+  }
+  #scanInput {
+    flex: 1; min-width: 200px;
+    font-size: 15px; padding: 10px 14px;
+    border: 2px solid #1a3c5e; border-radius: 6px;
+    outline: none; font-family: 'Courier New', monospace;
+    background: #f8fafc; transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  #scanInput:focus {
+    border-color: #e85d04;
+    box-shadow: 0 0 0 3px rgba(232,93,4,0.12);
+    background: white;
+  }
+  #scanInput.subtract-mode { border-color: #dc3545; }
+  #scanInput.subtract-mode:focus { border-color: #dc3545; box-shadow: 0 0 0 3px rgba(220,53,69,0.12); }
+  #scanInput::placeholder { color: #aaa; font-family: -apple-system, sans-serif; font-style: italic; }
+
+  #feedbackMsg {
+    min-width: 200px; height: 38px; display: flex; align-items: center;
+    padding: 0 12px; border-radius: 6px; font-size: 13px; font-weight: 600;
+    transition: all 0.2s; flex-shrink: 0;
+  }
+  #feedbackMsg.success  { background: #d4edda; color: #155724; }
+  #feedbackMsg.error    { background: #f8d7da; color: #721c24; }
+  #feedbackMsg.info     { background: #d1ecf1; color: #0c5460; }
+  #feedbackMsg.empty    { background: transparent; color: transparent; }
+
+
+  /* TOOLBAR */
+  .toolbar {
+    padding: 10px 24px;
+    display: flex; gap: 10px; align-items: center;
+    justify-content: space-between;
+    background: #f8f9fa; border-bottom: 1px solid #dde0e6;
+    flex-wrap: wrap;
+  }
+  .toolbar-left  { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .toolbar-right { display: flex; gap: 10px; align-items: center; }
+
+  #searchInput {
+    padding: 7px 12px; border: 1px solid #ccc; border-radius: 5px;
+    font-size: 13px; width: 210px; outline: none;
+  }
+  #searchInput:focus { border-color: #1a3c5e; box-shadow: 0 0 0 2px rgba(26,60,94,0.1); }
+
+  .filter-group { display: flex; }
+  .filter-btn {
+    padding: 7px 13px; border: 1px solid #ccc; background: white;
+    cursor: pointer; font-size: 12px; font-weight: 600; color: #555;
+    transition: all 0.12s;
+  }
+  .filter-btn:first-child { border-radius: 5px 0 0 5px; }
+  .filter-btn:last-child  { border-radius: 0 5px 5px 0; border-left: none; }
+  .filter-btn.active { background: #1a3c5e; color: white; border-color: #1a3c5e; }
+  .filter-btn:hover:not(.active) { background: #f0f0f0; }
+
+  /* BUTTONS */
+  .btn {
+    padding: 8px 16px; border: none; border-radius: 5px;
+    cursor: pointer; font-size: 13px; font-weight: 700;
+    transition: all 0.12s; white-space: nowrap;
+  }
+  .btn-primary  { background: #1a3c5e; color: white; }
+  .btn-primary:hover  { background: #122d47; }
+  .btn-success  { background: #28a745; color: white; font-size: 14px; padding: 10px 20px; }
+  .btn-success:hover  { background: #218838; }
+  .btn-zapier   { background: #ff4a00; color: white; font-size: 14px; padding: 10px 20px; }
+  .btn-zapier:hover   { background: #d63e00; }
+  .btn-zapier:disabled { background: #ccc; cursor: not-allowed; }
+  .btn-reset    { background: #6c757d; color: white; }
+  .btn-reset:hover    { background: #545b62; }
+  .btn-outline  { background: white; color: #333; border: 1px solid #ccc; }
+  .btn-outline:hover  { background: #f5f5f5; }
+
+  /* TABLE */
+  .table-container { padding: 16px 24px 110px 24px; }
+  table {
+    width: 100%; border-collapse: collapse; background: white;
+    border-radius: 8px; overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  }
+  thead th {
+    background: #1a3c5e; color: white; padding: 10px 12px;
+    text-align: left; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.06em; white-space: nowrap;
+  }
+  tbody tr { transition: background 0.15s; }
+  tbody tr:hover td            { background: #f5f8fc; }
+  tbody tr.scanned td          { background: #f0fff4; }
+  tbody tr.scanned:hover td    { background: #e6ffed; }
+  tbody tr.subtracted td       { background: #fff5f5; }
+  tbody tr.subtracted:hover td { background: #ffe8e8; }
+  tbody tr.hidden { display: none; }
+  td { padding: 8px 12px; border-bottom: 1px solid #f0f0f0; font-size: 13px; vertical-align: middle; }
+  tbody tr:last-child td { border-bottom: none; }
+
+  td.num-col  { color: #aaa; font-size: 11px; width: 36px; text-align: center; }
+  td.name-col { font-weight: 500; }
+  td.sku-col  { font-family: 'Courier New', monospace; font-size: 10px; color: #bbb; width: 300px; }
+  td.qty-col  { width: 140px; }
+
+  .qty-control { display: flex; align-items: center; gap: 8px; }
+  .qty-btn {
+    width: 26px; height: 26px; border: 1px solid #ccc; background: white;
+    border-radius: 4px; cursor: pointer; font-size: 15px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; color: #444;
+    transition: all 0.1s; line-height: 1;
+  }
+  .qty-btn:hover                { background: #eee; border-color: #aaa; }
+  .qty-btn.minus:hover          { background: #ffeaea; border-color: #f99; color: #c00; }
+  .qty-btn.plus:hover           { background: #e6ffed; border-color: #8d8; color: #070; }
+  .qty-display {
+    width: 36px; text-align: center; font-size: 17px; font-weight: 800; color: #ccc;
+  }
+  .qty-display.positive { color: #28a745; }
+  .qty-display.negative { color: #dc3545; }
+
+  .dup-badge {
+    font-size: 10px; background: #fff3cd; color: #856404;
+    border: 1px solid #ffc107; border-radius: 3px; padding: 1px 5px;
+    margin-left: 6px; vertical-align: middle; white-space: nowrap;
+  }
+
+  /* BOTTOM BAR */
+  .bottom-bar {
+    position: fixed; bottom: 0; left: 0; right: 0;
+    background: white; border-top: 2px solid #dde0e6;
+    padding: 12px 24px;
+    display: flex; gap: 12px; align-items: center; justify-content: space-between;
+    box-shadow: 0 -2px 10px rgba(0,0,0,0.1);
+    flex-wrap: wrap;
+  }
+  .bottom-info { font-size: 13px; color: #666; }
+  .bottom-info span { font-weight: 700; color: #333; }
+
+  /* ANIMATIONS */
+  @keyframes flashGreen { 0% { background-color: #b7f5c8 !important; } 100% { background-color: #f0fff4; } }
+  @keyframes flashRed   { 0% { background-color: #ffb3b3 !important; } 100% { background-color: #fff5f5; } }
+  .flash-add  td { animation: flashGreen 0.6s ease forwards; }
+  .flash-sub  td { animation: flashRed   0.6s ease forwards; }
+
+  /* MODAL */
+  .modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.45); z-index: 1000;
+    align-items: center; justify-content: center;
+  }
+  .modal-overlay.show { display: flex; }
+  .modal {
+    background: white; border-radius: 10px; padding: 28px 32px;
+    max-width: 400px; width: 90%; box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+    text-align: center;
+  }
+  .modal h2   { font-size: 18px; margin-bottom: 10px; }
+  .modal p    { color: #555; font-size: 14px; margin-bottom: 22px; }
+  .modal-btns { display: flex; gap: 12px; justify-content: center; }
+
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header>
+  <div class="header-left">
+    <div class="logo-mark">FT</div>
+    <div>
+      <h1>Inventory Scanner</h1>
+      <p>Fire Tech Productions — ShipStation Receiving</p>
+    </div>
+  </div>
+  <div id="session-time">Session started: <span id="sessionStart">—</span></div>
+</header>
+
+<!-- STATS BAR -->
+<div class="stats-bar">
+  <div class="stat">
+    <div class="stat-value orange" id="statDistinct">0</div>
+    <div class="stat-label">Products Scanned</div>
+  </div>
+  <div class="stat">
+    <div class="stat-value green" id="statAdded">0</div>
+    <div class="stat-label">Units Added</div>
+  </div>
+  <div class="stat">
+    <div class="stat-value red" id="statSubtracted">0</div>
+    <div class="stat-label">Units Subtracted</div>
+  </div>
+  <div class="stat">
+    <div class="stat-value" id="statZero">84</div>
+    <div class="stat-label">Still at Zero</div>
+  </div>
+</div>
+
+<!-- MODE BANNER -->
+<div id="modeBanner" class="add-mode">➕ ADD MODE — Scans will increase inventory</div>
+
+<!-- SCANNER INPUT -->
+<div class="scanner-section">
+
+  <!-- MODE TOGGLE -->
+  <div class="mode-toggle" id="modeToggle">
+    <button class="mode-btn add-btn active" id="btnAdd" onclick="setMode('add')">
+      ➕ ADD
+    </button>
+    <button class="mode-btn sub-btn" id="btnSub" onclick="setMode('subtract')">
+      ➖ SUBTRACT
+    </button>
+  </div>
+
+  <div class="scan-label">Scan Here →</div>
+  <input type="text" id="scanInput" placeholder="Click here, then scan a barcode…"
+         autocomplete="off" autocorrect="off" spellcheck="false">
+  <div id="feedbackMsg" class="empty"></div>
+</div>
+
+<!-- Zapier webhook URL is hardcoded in JS — no UI input needed -->
+
+<!-- TOOLBAR -->
+<div class="toolbar">
+  <div class="toolbar-left">
+    <input type="text" id="searchInput" placeholder="🔍  Search products…">
+    <div class="filter-group">
+      <button class="filter-btn active" onclick="setFilter('all')"      id="filter-all">All (84)</button>
+      <button class="filter-btn"        onclick="setFilter('scanned')"  id="filter-scanned">Scanned (0)</button>
+      <button class="filter-btn"        onclick="setFilter('zero')"     id="filter-zero">At Zero (84)</button>
+    </div>
+  </div>
+  <div class="toolbar-right">
+    <button class="btn btn-reset" onclick="confirmReset()">↺ Reset Session</button>
+  </div>
+</div>
+
+<!-- PRODUCT TABLE -->
+<div class="table-container">
+  <table id="productTable">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Product Name</th>
+        <th>SKU</th>
+        <th>Quantity</th>
+      </tr>
+    </thead>
+    <tbody id="productBody"></tbody>
+  </table>
+</div>
+
+<!-- BOTTOM ACTION BAR -->
+<div class="bottom-bar">
+  <div class="bottom-info">
+    <span id="bottomSummary">0 products touched · 0 units added · 0 units subtracted</span>
+  </div>
+  <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+    <button class="btn btn-outline" onclick="focusScanInput()">Focus Scanner</button>
+    <button class="btn btn-success" onclick="generateExcel()">⬇ Export Excel</button>
+    <button class="btn btn-zapier" id="btnZapier" onclick="sendToZapier()" disabled title="Paste a Zapier webhook URL above to enable">
+      ⚡ Send to ShipStation
+    </button>
+  </div>
+</div>
+
+<!-- RESET MODAL -->
+<div class="modal-overlay" id="resetModal">
+  <div class="modal">
+    <h2>Reset Session?</h2>
+    <p>This will clear all scanned quantities and start a fresh session. This cannot be undone.</p>
+    <div class="modal-btns">
+      <button class="btn btn-outline" onclick="closeModal('resetModal')">Cancel</button>
+      <button class="btn btn-reset"   onclick="doReset()">Yes, Reset</button>
+    </div>
+  </div>
+</div>
+
+<!-- ZAPIER CONFIRM MODAL -->
+<div class="modal-overlay" id="zapierModal">
+  <div class="modal">
+    <h2 id="zapierModalTitle">Send to ShipStation?</h2>
+    <p id="zapierModalBody">Loading…</p>
+    <div class="modal-btns">
+      <button class="btn btn-outline" onclick="closeModal('zapierModal')">Cancel</button>
+      <button class="btn btn-zapier"  onclick="doSendZapier()">⚡ Send Now</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================
+//  PRODUCT CATALOG — 84 active products
+//  ⚠ Items #48 & #49 share the same SKU UUID (source data issue).
+//    Scanning that barcode increments/decrements both rows.
+// ============================================================
+const PRODUCTS = [
+  { id:  1, name: "NFPA 10 Standard NFPA 10 2013",                                                  sku: "7dde9900-1c5f-4bcd-afcb-2f7516312dfd" },
+  { id:  2, name: "NFPA 10 Standard 2018 - Tabbed",                                                 sku: "8135e32c-9f68-470b-9404-dfc94bf3abef" },
+  { id:  3, name: "NFPA 10 Standard 2022 - Tabbed",                                                 sku: "9da6cc82-931b-4f82-b0ea-130a2017e59d" },
+  { id:  4, name: "NFPA 10 Standard 2026 - Tabbed",                                                 sku: "30f55f0a-be5d-4e69-abaf-1af38040ffd9" },
+  { id:  5, name: "NFPA 11 Standard 2021 - Tabbed",                                                 sku: "51bb6144-8a0b-4171-bbc2-96c8fdbe15be" },
+  { id:  6, name: "NFPA 12 Standard - Tabbed",                                                      sku: "05484443-4066-46a8-8117-fe8cedf08f05" },
+  { id:  7, name: "NFPA 13 Handbook - Tabbed NFPA 13 HANDBOOK 2016 - Tabbed",                       sku: "da200c65-cc4c-4212-bdf0-7aba8e64c75c" },
+  { id:  8, name: "NFPA 13 Standard - Tabbed NFPA 13 2016 - Tabbed",                                sku: "d85185f8-ad92-4469-96a6-1c7b0eb7eec8" },
+  { id:  9, name: "NFPA 13 Handbook 2019 - Tabbed",                                                 sku: "52803651-86c2-4899-b28e-14218daa4d35" },
+  { id: 10, name: "NFPA 13 Standard 2019 - Tabbed",                                                 sku: "58cfd676-0a1f-449a-a81b-ee11d2498204" },
+  { id: 11, name: "NFPA 13 Handbook 2022 - Tabbed",                                                 sku: "be60ef18-c3a0-4925-8864-f1b40cbdf5de" },
+  { id: 12, name: "NFPA 13 Standard 2022 - Tabbed",                                                 sku: "f0d55e01-eb2a-4034-895c-25efbcd861d5" },
+  { id: 13, name: "NFPA 13 Standard 2025 - Tabbed",                                                 sku: "3a11b2cc-b4ff-4f96-a6b5-a7a1e871a62c" },
+  { id: 14, name: "NFPA 13D Standard - Tabbed NFPA 13D 2016 - Tabbed",                              sku: "0c329b7f-adf7-44b6-afb1-1c1d7d98eae1" },
+  { id: 15, name: "NFPA 13D Standard 2019 - Tabbed",                                                sku: "41dab1f4-818d-42c0-9a11-9cf89eb3deb5" },
+  { id: 16, name: "NFPA 13D Standard 2022 - Tabbed",                                                sku: "1b360240-bebd-433a-a7fd-a037b58326ee" },
+  { id: 17, name: "NFPA 13D Standard 2025 - Tabbed",                                                sku: "294b7f89-5687-403b-9367-7f11e12d93e2" },
+  { id: 18, name: "NFPA 13R Standard - Tabbed NFPA 13R 2016 - Tabbed",                              sku: "81da4734-f068-45f2-a3d8-a516b1270999" },
+  { id: 19, name: "NFPA 13R Standard 2019 - Tabbed",                                                sku: "69af1567-8444-4364-b632-cf437f81e596" },
+  { id: 20, name: "NFPA 13R Standard 2022 - Tabbed",                                                sku: "8bdce5b8-3db3-41b8-b64f-13fe19403449" },
+  { id: 21, name: "NFPA 13R Standard 2025 - Tabbed",                                                sku: "f09c29a5-d10d-4eec-81d9-e60af45627bf" },
+  { id: 22, name: "NFPA 14 Standard - Tabbed NFPA 14 2016 - Tabbed",                                sku: "dbca7e4d-da7c-4b60-a620-270baa2712b9" },
+  { id: 23, name: "NFPA 14 Standard 2019 - Tabbed",                                                 sku: "593d46b2-dd71-44ee-814b-fe53de7a8beb" },
+  { id: 24, name: "NFPA 14 Standard 2024 - Tabbed",                                                 sku: "3a693faf-058e-4fab-8772-8416f571681f" },
+  { id: 25, name: "NFPA 16 Standard - Tabbed NFPA 16 2015 - Tabbed",                                sku: "412b4e61-8b8f-4549-8c74-9d0c982db0bf" },
+  { id: 26, name: "NFPA 16 Standard 2019 - Tabbed",                                                 sku: "c46019e5-2c58-4bf0-b087-752194febe0c" },
+  { id: 27, name: "NFPA 20 & NFPA 14 Handbook - Tabbed",                                            sku: "49b0e1d2-ea3e-4287-8fb3-bad812d3b1b3" },
+  { id: 28, name: "NFPA 20 & NFPA 14 Handbook 2022 - Tabbed",                                       sku: "b44fed0e-f98f-4e21-9336-5a6ebf7770c7" },
+  { id: 29, name: "NFPA 20 Handbook - Tabbed",                                                      sku: "71170f39-920c-4c61-a372-9abd3fc58986" },
+  { id: 30, name: "NFPA 20 Standard - Tabbed NFPA 20 2016 - Tabbed",                                sku: "a0f64b8f-c628-499b-868b-8fdfd5edb2be" },
+  { id: 31, name: "NFPA 20 Standard 2019 - Tabbed",                                                 sku: "04f29819-4dae-4884-b03c-f1e9f696a2c9" },
+  { id: 32, name: "NFPA 20 Standard 2022 - Tabbed",                                                 sku: "2e21009d-8f4d-496f-be39-f0128e546eab" },
+  { id: 33, name: "NFPA 20 Standard 2025 - Tabbed",                                                 sku: "e2f28a9e-d8ba-4e65-965e-798cb336d34a" },
+  { id: 34, name: "NFPA 22 Standard - Tabbed NFPA 22 2013 - Tabbed",                                sku: "0109559d-b66e-4905-b96a-45faf7e0c06d" },
+  { id: 35, name: "NFPA 22 Standard 2018 - Tabbed",                                                 sku: "5c4f551d-c27d-42d0-a4bd-f182dfa0536a" },
+  { id: 36, name: "NFPA 24 Standard NFPA 24 2016",                                                  sku: "44bf8766-c418-403c-af1f-61aff99703e0" },
+  { id: 37, name: "NFPA 24 Standard 2022",                                                          sku: "2017659f-00f7-43b8-8ccc-441f397dc33c" },
+  { id: 38, name: "NFPA 25 Handbook - Tabbed 2017 Handbook - Tabbed",                               sku: "86be5d02-0421-470a-b016-09ed992b3077" },
+  { id: 39, name: "NFPA 25 Handbook 2020 - Tabbed",                                                 sku: "a464f4e7-1e31-4426-a52f-1d7eedb07238" },
+  { id: 40, name: "NFPA 25 Standard - Tabbed NFPA 25 2017 - Tabbed",                                sku: "f0aeab5c-b02b-4f25-b610-7e19d265c171" },
+  { id: 41, name: "NFPA 25 Standard 2020 - Tabbed",                                                 sku: "ae4f8a99-c5c4-4133-b817-66160552a44d" },
+  { id: 42, name: "NFPA 25 Standard 2023 - Tabbed",                                                 sku: "60cc9a7d-ab11-4bf3-89d5-c4cf6de0bac7" },
+  { id: 43, name: "NFPA 70 Code (NEC) - Tabbed",                                                    sku: "3590cc46-60f0-46a8-a0f6-2f2b0cb5d5f5" },
+  { id: 44, name: "NFPA 70 Code (NEC) 2014 - Tabbed",                                               sku: "5fb0f3ea-cad9-4364-bc1b-30b38696638f" },
+  { id: 45, name: "NFPA 70 Code (NEC) 2020 - Tabbed",                                               sku: "27dd7281-050a-4e01-98b6-c1f318861b5e" },
+  { id: 46, name: "NFPA 70 Handbook - Tabbed",                                                      sku: "c67cf74d-b8aa-445c-b959-c7eee28328e0" },
+  { id: 47, name: "NFPA 70 Handbook 2020 - Tabbed",                                                 sku: "16444080-ef13-4301-9a1a-305f7c977557" },
+  { id: 48, name: "NFPA 72 Code - Tabbed",                                                          sku: "8b8c702e-749f-4a27-af3c-a52ca3f4942c", dupNote: "Shares SKU with #49" },
+  { id: 49, name: "NFPA 72 Code 2019 - Tabbed",                                                     sku: "8b8c702e-749f-4a27-af3c-a52ca3f4942c", dupNote: "Shares SKU with #48" },
+  { id: 50, name: "NFPA 72 Code 2022 - Tabbed",                                                     sku: "60b82cb8-5c17-4ae1-9d31-0565ceb8d1e6" },
+  { id: 51, name: "NFPA 72 Code 2025 - Tabbed",                                                     sku: "f17ca132-5b90-4b02-9932-82946001eb63" },
+  { id: 52, name: "NFPA 72 Handbook - Tabbed 2016 Handbook - Tabbed",                               sku: "1f3f34c2-ea0d-440c-b8db-40e430dd7bbf" },
+  { id: 53, name: "NFPA 72 Handbook 2019 - Tabbed",                                                 sku: "0aadccc9-6880-473c-b491-33d0757566d2" },
+  { id: 54, name: "NFPA 92 Standard - Tabbed",                                                      sku: "04f080a8-c61e-484a-be16-15b7d884b738" },
+  { id: 55, name: "NFPA 92 Standard 2021 - Tabbed",                                                 sku: "48081180-4a01-4a16-9f08-dd4ee91a4567" },
+  { id: 56, name: "NFPA 101 Code - Tabbed NFPA 101 2015 - Tabbed",                                  sku: "ed84d35f-c7ff-458a-8baa-bf79da936f16" },
+  { id: 57, name: "NFPA 101 Code 2021 - Tabbed",                                                    sku: "d3170e19-3c39-43bc-abaf-a4466431ada2" },
+  { id: 58, name: "NFPA 291 - Tabbed NFPA 291 2016 - Tabbed",                                       sku: "e99cf257-7c7f-4ba1-9486-1c915c0f6407" },
+  { id: 59, name: "NFPA 291 2019 - Tabbed",                                                         sku: "43156183-6e92-4203-aeba-1e084b0c401a" },
+  { id: 60, name: "NFPA 291 2022 - Tabbed",                                                         sku: "552a52be-4eec-4ee5-a88b-7007722ba228" },
+  { id: 61, name: "NFPA 291 2025 - Tabbed",                                                         sku: "6fe0ed27-b180-4af4-8057-5304893b1d09" },
+  { id: 62, name: "NFPA 2001 Standard - Tabbed",                                                    sku: "e70732a9-6eef-467a-8882-c4b9a623f03b" },
+  { id: 63, name: "Complete Reference Text Library",                                                 sku: "4871fd6e-5bdc-4603-8e3d-4642d992b2ea" },
+  { id: 64, name: "EFA ITWB LII 2023",                                                              sku: "bb0ab602-be68-404b-8dbb-b7c84d7cc5bc" },
+  { id: 65, name: "Fire Alarm Systems Advanced Reference Text",                                      sku: "d2dd69d0-7485-4d91-b771-bcf4c6005333" },
+  { id: 66, name: "Fire Alarm Systems Beginner Reference Text",                                      sku: "2166bb3f-59ce-462f-94f9-b2658eee77cb" },
+  { id: 67, name: "Fire Alarm Systems Intermediate Reference Text",                                  sku: "a24ea013-a800-495e-8fb1-8d7356ba3ad5" },
+  { id: 68, name: "Fire Protection Hydraulic & Water Supplies Analysis by Pat Brock - 3rd Edition",  sku: "77eee409-9587-4002-811e-5598cc90d07f" },
+  { id: 69, name: "Fire Protection Hydraulics & Water Supply Analysis by Pat D. Brock (Third Edition)", sku: "166ac266-66c6-4fc6-a57e-319d754fa934" },
+  { id: 70, name: "IBC - Tabbed IBC 2015 - Tabbed",                                                 sku: "764ecbca-b6ec-4142-acfc-0d99a316e1d5" },
+  { id: 71, name: "IBC 2015 - Tabbed",                                                              sku: "23b0cb4a-7a04-4040-b6b8-f529258f778b" },
+  { id: 72, name: "IBC 2021 - Tabbed",                                                              sku: "b06df679-18cb-4e9d-873d-3b616da64c7e" },
+  { id: 73, name: "Inspection & Testing of Fire Alarm Systems Beginner Reference Text - NFPA 72 2022", sku: "a96cdb3a-db36-42d9-b97d-648138a1f7a1" },
+  { id: 74, name: "Inspection & Testing of Water-Based Systems Advanced Reference Text",             sku: "b433f0cb-9717-448b-a07d-73875c7decca" },
+  { id: 75, name: "Inspection & Testing of Water-Based Systems Beginner Reference Text",             sku: "3b4bab8e-00dc-436e-b08b-88efa9beccc5" },
+  { id: 76, name: "Inspection & Testing of Water-Based Systems Intermediate Reference Text",         sku: "bce3df19-a136-477c-9be5-6b58410d7473" },
+  { id: 77, name: "NICET Prep - Inspection & Testing of Water-Based Systems Level I - In-Person Training Bundle - Houston December 2024", sku: "0af07e6e-4921-4b43-a2df-4681b9ca97df" },
+  { id: 78, name: "Special Hazards Beginner Reference Text",                                         sku: "4e08feef-711b-4dcc-8dad-5e554b2af5bd" },
+  { id: 79, name: "Special Hazards Intermediate Reference Text",                                     sku: "37ac2eed-1fed-40a1-8212-3440e2d5571d" },
+  { id: 80, name: "Ugly's Electrical References",                                                    sku: "038302b8-7f67-41f7-aa8d-1810a748ddf7" },
+  { id: 81, name: "Water-Based Systems Layout Advanced General Plans Reference Text",                 sku: "bd509550-d9c1-469f-8062-1348bacd4ddc" },
+  { id: 82, name: "Water-Based Systems Layout Advanced Hydraulics Reference Text",                    sku: "373654a4-8db3-473b-8d0d-337b9ed30ba6" },
+  { id: 83, name: "Water-Based Systems Layout Beginner Reference Text",                              sku: "2590eb70-5b72-459f-a1aa-51d14e3ccfe6" },
+  { id: 84, name: "Water-Based Systems Layout Intermediate Reference Text",                          sku: "9c074a7f-d1c6-4c94-a240-4d22802152c5" },
+];
+
+// ============================================================
+//  STATE
+// ============================================================
+const counts = {};
+PRODUCTS.forEach(p => counts[p.id] = 0);
+
+// SKU → [ids] map (handles duplicate SKUs #48/#49)
+const skuMap = {};
+PRODUCTS.forEach(p => {
+  const key = p.sku.toLowerCase().trim();
+  if (!skuMap[key]) skuMap[key] = [];
+  skuMap[key].push(p.id);
+});
+
+let currentMode   = 'add';      // 'add' | 'subtract'
+let currentFilter = 'all';
+let searchQuery   = '';
+
+// ============================================================
+//  INIT
+// ============================================================
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('sessionStart').textContent = new Date().toLocaleTimeString();
+  renderTable();
+  focusScanInput();
+  document.getElementById('btnZapier').disabled = false;
+
+  const scanInput = document.getElementById('scanInput');
+
+  // Enter key fires scan
+  scanInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      processScan(scanInput.value.trim());
+      scanInput.value = '';
+    }
+  });
+
+  // Auto-detect full UUID from scanner (no Enter needed on some scanners)
+  scanInput.addEventListener('input', () => {
+    const val = scanInput.value.trim();
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val)) {
+      processScan(val);
+      scanInput.value = '';
+    }
+  });
+
+  // Search
+  document.getElementById('searchInput').addEventListener('input', e => {
+    searchQuery = e.target.value.toLowerCase();
+    applyFilters();
+  });
+
+  // Click anywhere (except interactive elements) → re-focus scanner
+  document.addEventListener('click', e => {
+    if (!['BUTTON','INPUT','A','SELECT'].includes(e.target.tagName)) {
+      focusScanInput();
+    }
+  });
+});
+
+// ============================================================
+//  MODE TOGGLE
+// ============================================================
+function setMode(mode) {
+  currentMode = mode;
+  const isAdd = mode === 'add';
+
+  document.getElementById('btnAdd').classList.toggle('active', isAdd);
+  document.getElementById('btnSub').classList.toggle('active', !isAdd);
+  document.getElementById('modeToggle').classList.toggle('subtract-active', !isAdd);
+
+  const banner = document.getElementById('modeBanner');
+  if (isAdd) {
+    banner.textContent = '➕ ADD MODE — Scans will increase inventory';
+    banner.className = 'add-mode';
+  } else {
+    banner.textContent = '➖ SUBTRACT MODE — Scans will decrease inventory';
+    banner.className = 'subtract-mode';
+  }
+
+  const scanInput = document.getElementById('scanInput');
+  scanInput.className = isAdd ? '' : 'subtract-mode';
+  scanInput.placeholder = isAdd
+    ? 'Click here, then scan a barcode…'
+    : 'SUBTRACT MODE — scan to remove units…';
+
+  focusScanInput();
+}
+
+// ============================================================
+//  SCAN PROCESSING
+// ============================================================
+function processScan(rawValue) {
+  if (!rawValue) return;
+  const key = rawValue.toLowerCase().trim();
+  const ids  = skuMap[key];
+
+  if (!ids || ids.length === 0) {
+    showFeedback(`Unknown barcode: ${rawValue.substring(0, 18)}…`, 'error');
+    return;
+  }
+
+  const delta = currentMode === 'add' ? 1 : -1;
+
+  ids.forEach(id => {
+    counts[id] = Math.max(0, counts[id] + delta);
+    updateRow(id);
+  });
+
+  const firstName = PRODUCTS.find(p => p.id === ids[0]).name;
+  const shortName = firstName.length > 45 ? firstName.substring(0, 45) + '…' : firstName;
+  const prefix    = currentMode === 'add' ? '➕' : '➖';
+  const label     = ids.length > 1
+    ? `${prefix} ${shortName} (+${ids.length - 1} dup SKU)`
+    : `${prefix} ${shortName}`;
+
+  showFeedback(label, 'success');
+  flashRow(ids[0], currentMode);
+  updateStats();
+  applyFilters();
+}
+
+// ============================================================
+//  MANUAL QUANTITY ADJUST
+// ============================================================
+function adjustQty(id, delta) {
+  counts[id] = Math.max(0, counts[id] + delta);
+  updateRow(id);
+  updateStats();
+  applyFilters();
+  focusScanInput();
+}
+
+// ============================================================
+//  UPDATE ROW
+// ============================================================
+function updateRow(id) {
+  const qtyEl = document.getElementById(`qty-${id}`);
+  const rowEl = document.getElementById(`row-${id}`);
+  if (!qtyEl || !rowEl) return;
+  const q = counts[id];
+  qtyEl.textContent = q;
+  qtyEl.className   = 'qty-display' + (q > 0 ? ' positive' : q < 0 ? ' negative' : '');
+  rowEl.classList.toggle('scanned',    q > 0);
+  rowEl.classList.toggle('subtracted', q < 0);
+}
+
+// ============================================================
+//  FLASH ANIMATION
+// ============================================================
+function flashRow(id, mode) {
+  const row = document.getElementById(`row-${id}`);
+  if (!row) return;
+  row.classList.remove('flash-add', 'flash-sub');
+  void row.offsetWidth;
+  row.classList.add(mode === 'add' ? 'flash-add' : 'flash-sub');
+  setTimeout(() => row.classList.remove('flash-add', 'flash-sub'), 700);
+}
+
+// ============================================================
+//  STATS
+// ============================================================
+function updateStats() {
+  const touched    = PRODUCTS.filter(p => counts[p.id] !== 0).length;
+  const totalAdded = PRODUCTS.reduce((s, p) => s + Math.max(0, counts[p.id]), 0);
+  const totalSub   = PRODUCTS.reduce((s, p) => s + Math.abs(Math.min(0, counts[p.id])), 0);
+  const zeros      = PRODUCTS.filter(p => counts[p.id] === 0).length;
+
+  document.getElementById('statDistinct').textContent  = touched;
+  document.getElementById('statAdded').textContent     = totalAdded;
+  document.getElementById('statSubtracted').textContent = totalSub;
+  document.getElementById('statZero').textContent      = zeros;
+
+  document.getElementById('bottomSummary').innerHTML =
+    `<span>${touched}</span> products touched &nbsp;·&nbsp; <span>${totalAdded}</span> units added &nbsp;·&nbsp; <span>${totalSub}</span> units subtracted`;
+
+  document.getElementById('filter-all').textContent     = `All (84)`;
+  document.getElementById('filter-scanned').textContent = `Scanned (${touched})`;
+  document.getElementById('filter-zero').textContent    = `At Zero (${zeros})`;
+}
+
+// ============================================================
+//  FILTER & SEARCH
+// ============================================================
+function setFilter(f) {
+  currentFilter = f;
+  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(`filter-${f}`).classList.add('active');
+  applyFilters();
+  focusScanInput();
+}
+
+function applyFilters() {
+  PRODUCTS.forEach(p => {
+    const row = document.getElementById(`row-${p.id}`);
+    if (!row) return;
+    let show = true;
+    if (currentFilter === 'scanned' && counts[p.id] === 0) show = false;
+    if (currentFilter === 'zero'    && counts[p.id] !== 0) show = false;
+    if (searchQuery && !p.name.toLowerCase().includes(searchQuery) && !p.sku.includes(searchQuery)) show = false;
+    row.classList.toggle('hidden', !show);
+  });
+}
+
+// ============================================================
+//  FEEDBACK
+// ============================================================
+let feedbackTimer = null;
+function showFeedback(msg, type) {
+  const el = document.getElementById('feedbackMsg');
+  el.textContent = msg;
+  el.className   = type;
+  clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => { el.className = 'empty'; el.textContent = ''; }, 2800);
+}
+
+// ============================================================
+//  FOCUS
+// ============================================================
+function focusScanInput() {
+  document.getElementById('scanInput').focus();
+}
+
+// ============================================================
+//  RESET
+// ============================================================
+function confirmReset() { document.getElementById('resetModal').classList.add('show'); }
+function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+function doReset() {
+  PRODUCTS.forEach(p => { counts[p.id] = 0; updateRow(p.id); });
+  updateStats();
+  applyFilters();
+  closeModal('resetModal');
+  document.getElementById('sessionStart').textContent = new Date().toLocaleTimeString();
+  focusScanInput();
+}
+
+// ============================================================
+//  RENDER TABLE
+// ============================================================
+function renderTable() {
+  const tbody = document.getElementById('productBody');
+  tbody.innerHTML = '';
+  PRODUCTS.forEach(p => {
+    const tr = document.createElement('tr');
+    tr.id = `row-${p.id}`;
+    tr.innerHTML = `
+      <td class="num-col">${p.id}</td>
+      <td class="name-col">
+        ${p.name}
+        ${p.dupNote ? `<span class="dup-badge" title="${p.dupNote}">⚠ Dup SKU</span>` : ''}
+      </td>
+      <td class="sku-col">${p.sku}</td>
+      <td class="qty-col">
+        <div class="qty-control">
+          <button class="qty-btn minus" onclick="adjustQty(${p.id}, -1)" title="Subtract 1">−</button>
+          <div class="qty-display" id="qty-${p.id}">0</div>
+          <button class="qty-btn plus"  onclick="adjustQty(${p.id}, +1)" title="Add 1">+</button>
+        </div>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+// ============================================================
+//  ZAPIER WEBHOOK — URL persistence
+// ============================================================
+const DEFAULT_WEBHOOK = 'https://hooks.zapier.com/hooks/catch/13823148/4by0i0f/';
+
+
+// ============================================================
+//  SEND TO ZAPIER / SHIPSTATION
+// ============================================================
+function sendToZapier() {
+  const scanned = PRODUCTS.filter(p => counts[p.id] !== 0);
+  if (scanned.length === 0) {
+    showFeedback('No items scanned yet — nothing to send.', 'error');
+    return;
+  }
+  const addCount = scanned.filter(p => counts[p.id] > 0).length;
+  const subCount = scanned.filter(p => counts[p.id] < 0).length;
+  let summary = `${scanned.length} product${scanned.length > 1 ? 's' : ''}`;
+  if (addCount > 0 && subCount > 0) summary += ` (${addCount} adds, ${subCount} subtracts)`;
+  else if (addCount > 0) summary += ` to add`;
+  else summary += ` to subtract`;
+
+  document.getElementById('zapierModalTitle').textContent = `Send to ShipStation?`;
+  document.getElementById('zapierModalBody').textContent =
+    `This will POST ${summary} to your Zapier webhook. Make sure your Zap is turned on before proceeding.`;
+  document.getElementById('zapierModal').classList.add('show');
+}
+
+async function doSendZapier() {
+  closeModal('zapierModal');
+  const url = DEFAULT_WEBHOOK;
+  if (!url) { showFeedback('No webhook URL configured.', 'error'); return; }
+
+  const scanned = PRODUCTS.filter(p => counts[p.id] !== 0);
+  const d = new Date();
+  const payload = {
+    session_date: d.toISOString().split('T')[0],
+    session_time: d.toLocaleTimeString(),
+    warehouse: 'Columbus Office',
+    items: scanned.map(p => ({
+      sku:              p.sku,
+      name:             p.name,
+      quantity:         Math.abs(counts[p.id]),
+      transaction_type: counts[p.id] > 0 ? 'increment' : 'decrement',
+    }))
+  };
+
+  const btn = document.getElementById('btnZapier');
+  btn.disabled  = true;
+  btn.textContent = '⏳ Sending…';
+
+  try {
+    const res = await fetch(url, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify(payload),
+    });
+    if (res.ok) {
+      showFeedback(`✅ Sent ${scanned.length} items to ShipStation via Zapier`, 'success');
+    } else {
+      showFeedback(`⚠ Zapier returned ${res.status} — check your Zap`, 'error');
+    }
+  } catch (err) {
+    // CORS note: Zapier catch hooks accept cross-origin POSTs, but if this
+    // is served from file:// the browser may block it. Host on a real domain.
+    showFeedback(`❌ Send failed: ${err.message}`, 'error');
+  } finally {
+    btn.disabled    = false;
+    btn.textContent = '⚡ Send to ShipStation';
+    focusScanInput();
+  }
+}
+
+// ============================================================
+//  EXPORT EXCEL
+// ============================================================
+function generateExcel() {
+  const rows = [["SKU", "Item Name", "Warehouse", "OnHand", "ReOrder", "Quantity", "Transaction Type"]];
+  PRODUCTS.forEach(p => {
+    rows.push([
+      p.sku,
+      p.name,
+      "Columbus Office",
+      "",
+      "",
+      Math.abs(counts[p.id]),
+      counts[p.id] > 0 ? 'increment' : counts[p.id] < 0 ? 'decrement' : '',
+    ]);
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [
+    { wch: 38 }, { wch: 72 }, { wch: 18 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 16 }
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Inventory");
+
+  const d = new Date();
+  const dateStr = `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
+  XLSX.writeFile(wb, `FireTech_Inventory_${dateStr}.xlsx`);
+  showFeedback(`Excel downloaded: FireTech_Inventory_${dateStr}.xlsx`, 'success');
+  focusScanInput();
+}
+</script>
+</body>
+</html>
