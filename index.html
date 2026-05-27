@@ -793,6 +793,7 @@ async function doSendZapier() {
       body:   JSON.stringify(payload),
     });
     showFeedback(`✅ Sent ${scanned.length} items to ShipStation via Zapier`, 'success');
+    doReset();
   } catch (err) {
     showFeedback(`❌ Send failed: ${err.message}`, 'error');
   } finally {
