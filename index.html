@@ -249,6 +249,22 @@
   .modal p    { color: #555; font-size: 14px; margin-bottom: 22px; }
   .modal-btns { display: flex; gap: 12px; justify-content: center; }
 
+  /* ADD / REMOVE PRODUCTS */
+  td.action-col { width: 36px; text-align: center; }
+  .del-btn {
+    width: 24px; height: 24px; border: none; background: none;
+    color: #ccc; cursor: pointer; font-size: 20px; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: all 0.1s; line-height: 1; padding: 0;
+  }
+  .del-btn:hover { background: #ffeaea; color: #c00; }
+  .form-field { display: flex; flex-direction: column; gap: 5px; }
+  .form-field label { font-size: 12px; font-weight: 700; color: #555; text-transform: uppercase; letter-spacing: 0.04em; }
+  .form-field input { padding: 8px 10px; border: 1px solid #ccc; border-radius: 5px; font-size: 13px; outline: none; width: 100%; }
+  .form-field input:focus { border-color: #1a3c5e; box-shadow: 0 0 0 2px rgba(26,60,94,0.1); }
+  .form-field input.sku-input { font-family: 'Courier New', monospace; }
+  .form-error { color: #dc3545; font-size: 12px; min-height: 16px; }
+
 </style>
 </head>
 <body>
@@ -319,6 +335,7 @@
     </div>
   </div>
   <div class="toolbar-right">
+    <button class="btn btn-primary" onclick="openAddModal()">＋ Add Product</button>
     <button class="btn btn-reset" onclick="confirmReset()">↺ Reset Session</button>
   </div>
 </div>
@@ -332,6 +349,7 @@
         <th>Product Name</th>
         <th>SKU</th>
         <th>Quantity</th>
+        <th></th>
       </tr>
     </thead>
     <tbody id="productBody"></tbody>
@@ -372,6 +390,44 @@
     <div class="modal-btns">
       <button class="btn btn-outline" onclick="closeModal('zapierModal')">Cancel</button>
       <button class="btn btn-zapier"  onclick="doSendZapier()">⚡ Send Now</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADD PRODUCT MODAL -->
+<div class="modal-overlay" id="addModal">
+  <div class="modal" style="max-width:460px; text-align:left;">
+    <h2 style="margin-bottom:18px;">Add Product</h2>
+    <div style="display:flex; flex-direction:column; gap:14px; margin-bottom:16px;">
+      <div class="form-field">
+        <label>Product Name *</label>
+        <input type="text" id="addName" placeholder="e.g. NFPA 13 Standard 2028 - Tabbed" autocomplete="off">
+      </div>
+      <div class="form-field">
+        <label>SKU (UUID) *</label>
+        <input type="text" id="addSku" class="sku-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" autocorrect="off" spellcheck="false">
+      </div>
+      <div class="form-field" style="max-width:130px;">
+        <label>Starting Quantity</label>
+        <input type="number" id="addQty" value="0" min="0">
+      </div>
+    </div>
+    <div class="form-error" id="addError"></div>
+    <div class="modal-btns" style="margin-top:10px;">
+      <button class="btn btn-outline" onclick="closeModal('addModal')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitAddProduct()">Add Product</button>
+    </div>
+  </div>
+</div>
+
+<!-- DELETE CONFIRM MODAL -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <h2>Remove Product?</h2>
+    <p id="deleteModalBody">Are you sure?</p>
+    <div class="modal-btns">
+      <button class="btn btn-outline" onclick="closeModal('deleteModal')">Cancel</button>
+      <button class="btn" style="background:#dc3545;color:white;font-weight:700;" onclick="confirmDelete()">Remove</button>
     </div>
   </div>
 </div>
@@ -473,26 +529,59 @@ const PRODUCTS = [
 //  STATE
 // ============================================================
 const counts = {};
-PRODUCTS.forEach(p => counts[p.id] = 0);
-
-// SKU → [ids] map (handles duplicate SKUs #48/#49)
 const skuMap = {};
-PRODUCTS.forEach(p => {
-  const key = p.sku.toLowerCase().trim();
-  if (!skuMap[key]) skuMap[key] = [];
-  skuMap[key].push(p.id);
-});
+let activeProducts   = [];   // live list: base minus removed + customs
+let nextId           = 1001; // IDs for custom products start here
+let pendingDeleteId  = null;
 
-let currentMode   = 'add';      // 'add' | 'subtract'
+let currentMode   = 'add';
 let currentFilter = 'all';
 let searchQuery   = '';
+
+// localStorage keys
+const LS_REMOVED = 'ft_removed_ids';
+const LS_CUSTOM  = 'ft_custom_products';
+
+// ============================================================
+//  PERSISTENCE
+// ============================================================
+function loadPersistedState() {
+  const removedIds = new Set(JSON.parse(localStorage.getItem(LS_REMOVED) || '[]'));
+  const customs    = JSON.parse(localStorage.getItem(LS_CUSTOM)  || '[]');
+
+  activeProducts = [
+    ...PRODUCTS.filter(p => !removedIds.has(p.id)),
+    ...customs,
+  ];
+
+  activeProducts.forEach(p => {
+    counts[p.id] = 0;
+    const key = p.sku.toLowerCase().trim();
+    if (!skuMap[key]) skuMap[key] = [];
+    skuMap[key].push(p.id);
+  });
+
+  const allIds = [...PRODUCTS.map(p => p.id), ...customs.map(p => p.id)];
+  if (allIds.length) nextId = Math.max(...allIds) + 1;
+}
+
+function persistState() {
+  const baseIds   = new Set(PRODUCTS.map(p => p.id));
+  const activeIds = new Set(activeProducts.map(p => p.id));
+  const removed   = PRODUCTS.filter(p => !activeIds.has(p.id)).map(p => p.id);
+  const customs   = activeProducts.filter(p => !baseIds.has(p.id));
+  localStorage.setItem(LS_REMOVED, JSON.stringify(removed));
+  localStorage.setItem(LS_CUSTOM,  JSON.stringify(customs));
+}
 
 // ============================================================
 //  INIT
 // ============================================================
 document.addEventListener('DOMContentLoaded', () => {
+  loadPersistedState();
   document.getElementById('sessionStart').textContent = new Date().toLocaleTimeString();
   renderTable();
+  updateStats();
   focusScanInput();
   document.getElementById('btnZapier').disabled = false;
 
@@ -578,7 +667,7 @@ function processScan(rawValue) {
     updateRow(id);
   });
 
-  const firstName = PRODUCTS.find(p => p.id === ids[0]).name;
+  const firstName = activeProducts.find(p => p.id === ids[0]).name;
   const shortName = firstName.length > 45 ? firstName.substring(0, 45) + '…' : firstName;
   const prefix    = currentMode === 'add' ? '➕' : '➖';
   const label     = ids.length > 1
@@ -632,10 +721,11 @@ function flashRow(id, mode) {
 //  STATS
 // ============================================================
 function updateStats() {
-  const touched    = PRODUCTS.filter(p => counts[p.id] !== 0).length;
-  const totalAdded = PRODUCTS.reduce((s, p) => s + Math.max(0, counts[p.id]), 0);
-  const totalSub   = PRODUCTS.reduce((s, p) => s + Math.abs(Math.min(0, counts[p.id])), 0);
-  const zeros      = PRODUCTS.filter(p => counts[p.id] === 0).length;
+  const total      = activeProducts.length;
+  const touched    = activeProducts.filter(p => counts[p.id] !== 0).length;
+  const totalAdded = activeProducts.reduce((s, p) => s + Math.max(0, counts[p.id]), 0);
+  const totalSub   = activeProducts.reduce((s, p) => s + Math.abs(Math.min(0, counts[p.id])), 0);
+  const zeros      = activeProducts.filter(p => counts[p.id] === 0).length;
 
   document.getElementById('statDistinct').textContent  = touched;
   document.getElementById('statAdded').textContent     = totalAdded;
@@ -645,7 +735,7 @@ function updateStats() {
   document.getElementById('bottomSummary').innerHTML =
     `<span>${touched}</span> products touched &nbsp;·&nbsp; <span>${totalAdded}</span> units added &nbsp;·&nbsp; <span>${totalSub}</span> units subtracted`;
 
-  document.getElementById('filter-all').textContent     = `All (84)`;
+  document.getElementById('filter-all').textContent     = `All (${total})`;
   document.getElementById('filter-scanned').textContent = `Scanned (${touched})`;
   document.getElementById('filter-zero').textContent    = `At Zero (${zeros})`;
 }
@@ -662,7 +752,7 @@ function setFilter(f) {
 }
 
 function applyFilters() {
-  PRODUCTS.forEach(p => {
+  activeProducts.forEach(p => {
     const row = document.getElementById(`row-${p.id}`);
     if (!row) return;
     let show = true;
@@ -698,7 +788,7 @@ function focusScanInput() {
 function confirmReset() { document.getElementById('resetModal').classList.add('show'); }
 function closeModal(id) { document.getElementById(id).classList.remove('show'); }
 function doReset() {
-  PRODUCTS.forEach(p => { counts[p.id] = 0; updateRow(p.id); });
+  activeProducts.forEach(p => { counts[p.id] = 0; updateRow(p.id); });
   updateStats();
   applyFilters();
   closeModal('resetModal');
@@ -712,11 +802,11 @@ function doReset() {
 function renderTable() {
   const tbody = document.getElementById('productBody');
   tbody.innerHTML = '';
-  PRODUCTS.forEach(p => {
+  activeProducts.forEach((p, i) => {
     const tr = document.createElement('tr');
     tr.id = `row-${p.id}`;
     tr.innerHTML = `
-      <td class="num-col">${p.id}</td>
+      <td class="num-col">${i + 1}</td>
       <td class="name-col">
         ${p.name}
         ${p.dupNote ? `<span class="dup-badge" title="${p.dupNote}">⚠ Dup SKU</span>` : ''}
@@ -729,9 +819,87 @@ function renderTable() {
           <button class="qty-btn plus"  onclick="adjustQty(${p.id}, +1)" title="Add 1">+</button>
         </div>
       </td>
+      <td class="action-col">
+        <button class="del-btn" onclick="promptDelete(${p.id})" title="Remove product">×</button>
+      </td>
     `;
     tbody.appendChild(tr);
   });
+  // Restore counts display after re-render
+  activeProducts.forEach(p => updateRow(p.id));
+}
+
+// ============================================================
+//  ADD PRODUCT
+// ============================================================
+function openAddModal() {
+  document.getElementById('addName').value = '';
+  document.getElementById('addSku').value  = '';
+  document.getElementById('addQty').value  = '0';
+  document.getElementById('addError').textContent = '';
+  document.getElementById('addModal').classList.add('show');
+  setTimeout(() => document.getElementById('addName').focus(), 50);
+}
+
+function submitAddProduct() {
+  const name  = document.getElementById('addName').value.trim();
+  const sku   = document.getElementById('addSku').value.trim().toLowerCase();
+  const qty   = parseInt(document.getElementById('addQty').value, 10) || 0;
+  const errEl = document.getElementById('addError');
+
+  if (!name) { errEl.textContent = 'Product name is required.'; return; }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(sku)) {
+    errEl.textContent = 'SKU must be a valid UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).'; return;
+  }
+
+  const id = nextId++;
+  const newProduct = { id, name, sku };
+  activeProducts.push(newProduct);
+  counts[id] = Math.max(0, qty);
+  if (!skuMap[sku]) skuMap[sku] = [];
+  skuMap[sku].push(id);
+
+  persistState();
+  renderTable();
+  updateStats();
+  applyFilters();
+  closeModal('addModal');
+  showFeedback(`➕ Added: ${name.length > 40 ? name.substring(0, 40) + '…' : name}`, 'success');
+  focusScanInput();
+}
+
+// ============================================================
+//  REMOVE PRODUCT
+// ============================================================
+function promptDelete(id) {
+  const p = activeProducts.find(x => x.id === id);
+  if (!p) return;
+  pendingDeleteId = id;
+  const label = p.name.length > 60 ? p.name.substring(0, 60) + '…' : p.name;
+  document.getElementById('deleteModalBody').textContent =
+    `Remove "${label}" from the catalog? This persists until you re-add it.`;
+  document.getElementById('deleteModal').classList.add('show');
+}
+
+function confirmDelete() {
+  if (pendingDeleteId === null) return;
+  const id  = pendingDeleteId;
+  const idx = activeProducts.findIndex(p => p.id === id);
+  if (idx !== -1) {
+    const p   = activeProducts[idx];
+    const key = p.sku.toLowerCase().trim();
+    skuMap[key] = (skuMap[key] || []).filter(x => x !== id);
+    if (skuMap[key].length === 0) delete skuMap[key];
+    activeProducts.splice(idx, 1);
+    delete counts[id];
+  }
+  pendingDeleteId = null;
+  persistState();
+  renderTable();
+  updateStats();
+  applyFilters();
+  closeModal('deleteModal');
+  focusScanInput();
 }
 
 // ============================================================
@@ -744,7 +912,7 @@ const DEFAULT_WEBHOOK = 'https://hooks.zapier.com/hooks/catch/13823148/4by0i0f/'
 //  SEND TO ZAPIER / SHIPSTATION
 // ============================================================
 function sendToZapier() {
-  const scanned = PRODUCTS.filter(p => counts[p.id] !== 0);
+  const scanned = activeProducts.filter(p => counts[p.id] !== 0);
   if (scanned.length === 0) {
     showFeedback('No items scanned yet — nothing to send.', 'error');
     return;
@@ -767,7 +935,7 @@ async function doSendZapier() {
   const url = DEFAULT_WEBHOOK;
   if (!url) { showFeedback('No webhook URL configured.', 'error'); return; }
 
-  const scanned = PRODUCTS.filter(p => counts[p.id] !== 0);
+  const scanned = activeProducts.filter(p => counts[p.id] !== 0);
   const d = new Date();
   const payload = {
     session_date: d.toISOString().split('T')[0],
@@ -807,7 +975,7 @@ async function doSendZapier() {
 // ============================================================
 function generateExcel() {
   const rows = [["SKU", "Item Name", "Warehouse", "OnHand", "ReOrder", "Quantity", "Transaction Type"]];
-  PRODUCTS.forEach(p => {
+  activeProducts.forEach(p => {
     rows.push([
       p.sku,
       p.name,
