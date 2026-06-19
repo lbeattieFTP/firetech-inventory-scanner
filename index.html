@@ -258,6 +258,23 @@
     transition: all 0.1s; line-height: 1; padding: 0;
   }
   .del-btn:hover { background: #ffeaea; color: #c00; }
+  .edit-btn {
+    width: 24px; height: 24px; border: none; background: none;
+    color: #bbb; cursor: pointer; font-size: 14px; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: all 0.1s; line-height: 1; padding: 0; margin-right: 2px;
+  }
+  .edit-btn:hover { background: #e7f0fa; color: #1a3c5e; }
+
+  /* CATEGORY BADGE — non-book merch (shirts, mugs, etc.) */
+  .cat-badge {
+    font-size: 10px; border-radius: 3px; padding: 1px 6px;
+    margin-left: 6px; vertical-align: middle; white-space: nowrap;
+    font-weight: 700; letter-spacing: 0.02em;
+  }
+  .cat-badge.apparel  { background: #e7f0fa; color: #1a3c5e; border: 1px solid #b9d3ec; }
+  .cat-badge.drinkware{ background: #fdeede; color: #8a4b00; border: 1px solid #f3c98a; }
+  .cat-badge.other    { background: #eee;    color: #555;    border: 1px solid #ccc; }
   .form-field { display: flex; flex-direction: column; gap: 5px; }
   .form-field label { font-size: 12px; font-weight: 700; color: #555; text-transform: uppercase; letter-spacing: 0.04em; }
   .form-field input { padding: 8px 10px; border: 1px solid #ccc; border-radius: 5px; font-size: 13px; outline: none; width: 100%; }
@@ -394,20 +411,31 @@
   </div>
 </div>
 
-<!-- ADD PRODUCT MODAL -->
+<!-- ADD / EDIT PRODUCT MODAL -->
 <div class="modal-overlay" id="addModal">
   <div class="modal" style="max-width:460px; text-align:left;">
-    <h2 style="margin-bottom:18px;">Add Product</h2>
+    <h2 id="addModalTitle" style="margin-bottom:18px;">Add Product</h2>
     <div style="display:flex; flex-direction:column; gap:14px; margin-bottom:16px;">
       <div class="form-field">
         <label>Product Name *</label>
-        <input type="text" id="addName" placeholder="e.g. NFPA 13 Standard 2028 - Tabbed" autocomplete="off">
+        <input type="text" id="addName" placeholder="e.g. Fire Tech Logo T-Shirt (L)" autocomplete="off">
       </div>
       <div class="form-field">
-        <label>SKU (UUID) *</label>
-        <input type="text" id="addSku" class="sku-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" autocorrect="off" spellcheck="false">
+        <label>SKU / Barcode *</label>
+        <input type="text" id="addSku" class="sku-input" placeholder="UUID, UPC, or merch code (e.g. SHIRT-L-001)" autocomplete="off" autocorrect="off" spellcheck="false">
       </div>
-      <div class="form-field" style="max-width:130px;">
+      <div class="form-field">
+        <label>Category</label>
+        <input type="text" id="addCategory" list="categoryOptions" placeholder="Book" autocomplete="off">
+        <datalist id="categoryOptions">
+          <option value="Book"></option>
+          <option value="Shirt"></option>
+          <option value="Sweatshirt"></option>
+          <option value="Mug"></option>
+          <option value="Other"></option>
+        </datalist>
+      </div>
+      <div class="form-field" style="max-width:130px;" id="addQtyField">
         <label>Starting Quantity</label>
         <input type="number" id="addQty" value="0" min="0">
       </div>
@@ -415,7 +443,7 @@
     <div class="form-error" id="addError"></div>
     <div class="modal-btns" style="margin-top:10px;">
       <button class="btn btn-outline" onclick="closeModal('addModal')">Cancel</button>
-      <button class="btn btn-primary" onclick="submitAddProduct()">Add Product</button>
+      <button class="btn btn-primary" id="addSubmitBtn" onclick="submitProductForm()">Add Product</button>
     </div>
   </div>
 </div>
@@ -532,14 +560,30 @@ const skuMap = {};
 let activeProducts   = [];   // live list: base minus removed + customs
 let nextId           = 1001; // IDs for custom products start here
 let pendingDeleteId  = null;
+let editingId        = null; // non-null while the modal is editing an existing product
+let edits            = {};   // { [baseProductId]: {name, sku, category} } overlay for edited base products
 
 let currentMode   = 'add';
 let currentFilter = 'all';
 let searchQuery   = '';
 
+// IDs that ship with the app (vs. custom products added in-app)
+const baseIds = new Set(PRODUCTS.map(p => p.id));
+
 // localStorage keys
 const LS_REMOVED = 'ft_removed_ids_v2';
 const LS_CUSTOM  = 'ft_custom_products_v2';
+const LS_EDITS   = 'ft_edits_v2';
+
+// Rebuild the SKU → [ids] lookup from the current product list (call after any sku change)
+function rebuildSkuMap() {
+  for (const k in skuMap) delete skuMap[k];
+  activeProducts.forEach(p => {
+    const key = p.sku.toLowerCase().trim();
+    if (!skuMap[key]) skuMap[key] = [];
+    skuMap[key].push(p.id);
+  });
+}
 
 // ============================================================
 //  PERSISTENCE
@@ -547,30 +591,35 @@ const LS_CUSTOM  = 'ft_custom_products_v2';
 function loadPersistedState() {
   const removedIds = new Set(JSON.parse(localStorage.getItem(LS_REMOVED) || '[]'));
   const customs    = JSON.parse(localStorage.getItem(LS_CUSTOM)  || '[]');
+  edits            = JSON.parse(localStorage.getItem(LS_EDITS)   || '{}');
 
+  // clone base products so edits don't mutate the shipped catalog
   activeProducts = [
-    ...PRODUCTS.filter(p => !removedIds.has(p.id)),
+    ...PRODUCTS.filter(p => !removedIds.has(p.id)).map(p => ({ ...p })),
     ...customs,
   ];
 
+  // apply edit overlay (base products) and default every product to a category
   activeProducts.forEach(p => {
+    const e = edits[p.id];
+    if (e) Object.assign(p, e);
+    if (!p.category) p.category = 'Book';
     counts[p.id] = 0;
-    const key = p.sku.toLowerCase().trim();
-    if (!skuMap[key]) skuMap[key] = [];
-    skuMap[key].push(p.id);
   });
+
+  rebuildSkuMap();
 
   const allIds = [...PRODUCTS.map(p => p.id), ...customs.map(p => p.id)];
   if (allIds.length) nextId = Math.max(...allIds) + 1;
 }
 
 function persistState() {
-  const baseIds   = new Set(PRODUCTS.map(p => p.id));
   const activeIds = new Set(activeProducts.map(p => p.id));
   const removed   = PRODUCTS.filter(p => !activeIds.has(p.id)).map(p => p.id);
   const customs   = activeProducts.filter(p => !baseIds.has(p.id));
   localStorage.setItem(LS_REMOVED, JSON.stringify(removed));
   localStorage.setItem(LS_CUSTOM,  JSON.stringify(customs));
+  localStorage.setItem(LS_EDITS,   JSON.stringify(edits));
 }
 
 // ============================================================
@@ -808,6 +857,7 @@ function renderTable() {
       <td class="num-col">${i + 1}</td>
       <td class="name-col">
         ${p.name}
+        ${categoryBadge(p.category)}
         ${p.dupNote ? `<span class="dup-badge" title="${p.dupNote}">⚠ Dup SKU</span>` : ''}
       </td>
       <td class="sku-col">${p.sku}</td>
@@ -818,7 +868,8 @@ function renderTable() {
           <button class="qty-btn plus"  onclick="adjustQty(${p.id}, +1)" title="Add 1">+</button>
         </div>
       </td>
-      <td class="action-col">
+      <td class="action-col" style="width:64px;">
+        <button class="edit-btn" onclick="openEditModal(${p.id})" title="Edit name / SKU / category">✎</button>
         <button class="del-btn" onclick="promptDelete(${p.id})" title="Remove product">×</button>
       </td>
     `;
@@ -829,41 +880,94 @@ function renderTable() {
 }
 
 // ============================================================
-//  ADD PRODUCT
+//  CATEGORY BADGE
+// ============================================================
+function categoryBadge(category) {
+  const cat = (category || 'Book').trim();
+  if (!cat || cat.toLowerCase() === 'book') return '';   // books are the default — no badge
+  const l = cat.toLowerCase();
+  let cls = 'other';
+  if (l === 'shirt' || l === 'sweatshirt' || l.includes('apparel')) cls = 'apparel';
+  else if (l === 'mug' || l.includes('drinkware')) cls = 'drinkware';
+  const safe = cat.replace(/</g, '&lt;');
+  return `<span class="cat-badge ${cls}">${safe}</span>`;
+}
+
+// ============================================================
+//  ADD / EDIT PRODUCT
 // ============================================================
 function openAddModal() {
-  document.getElementById('addName').value = '';
-  document.getElementById('addSku').value  = '';
-  document.getElementById('addQty').value  = '0';
+  editingId = null;
+  document.getElementById('addModalTitle').textContent = 'Add Product';
+  document.getElementById('addSubmitBtn').textContent  = 'Add Product';
+  document.getElementById('addName').value     = '';
+  document.getElementById('addSku').value      = '';
+  document.getElementById('addCategory').value = 'Book';
+  document.getElementById('addQty').value      = '0';
+  document.getElementById('addQtyField').style.display = '';
   document.getElementById('addError').textContent = '';
   document.getElementById('addModal').classList.add('show');
   setTimeout(() => document.getElementById('addName').focus(), 50);
 }
 
-function submitAddProduct() {
-  const name  = document.getElementById('addName').value.trim();
-  const sku   = document.getElementById('addSku').value.trim().toLowerCase();
-  const qty   = parseInt(document.getElementById('addQty').value, 10) || 0;
-  const errEl = document.getElementById('addError');
+function openEditModal(id) {
+  const p = activeProducts.find(x => x.id === id);
+  if (!p) return;
+  editingId = id;
+  document.getElementById('addModalTitle').textContent = 'Edit Product';
+  document.getElementById('addSubmitBtn').textContent  = 'Save Changes';
+  document.getElementById('addName').value     = p.name;
+  document.getElementById('addSku').value      = p.sku;
+  document.getElementById('addCategory').value = p.category || 'Book';
+  document.getElementById('addQtyField').style.display = 'none'; // qty is managed on the row, not here
+  document.getElementById('addError').textContent = '';
+  document.getElementById('addModal').classList.add('show');
+  setTimeout(() => document.getElementById('addName').focus(), 50);
+}
+
+function submitProductForm() {
+  const name     = document.getElementById('addName').value.trim();
+  const sku      = document.getElementById('addSku').value.trim().toLowerCase();
+  const category = (document.getElementById('addCategory').value.trim() || 'Book');
+  const errEl    = document.getElementById('addError');
 
   if (!name) { errEl.textContent = 'Product name is required.'; return; }
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(sku)) {
-    errEl.textContent = 'SKU must be a valid UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).'; return;
+  // Relaxed: accept any SKU/barcode (UUIDs, UPCs, merch codes) — min 3 chars, no spaces.
+  if (sku.length < 3 || /\s/.test(sku)) {
+    errEl.textContent = 'Enter a SKU or barcode (min 3 characters, no spaces).'; return;
+  }
+  // Block a SKU collision with a DIFFERENT product (same product keeping its SKU is fine).
+  const owner = (skuMap[sku] || []).filter(x => x !== editingId);
+  if (owner.length) {
+    const other = activeProducts.find(p => p.id === owner[0]);
+    errEl.textContent = `That SKU already belongs to "${(other ? other.name : '').substring(0, 40)}".`; return;
   }
 
-  const id = nextId++;
-  const newProduct = { id, name, sku };
-  activeProducts.push(newProduct);
-  counts[id] = Math.max(0, qty);
-  if (!skuMap[sku]) skuMap[sku] = [];
-  skuMap[sku].push(id);
+  if (editingId === null) {
+    // ---- ADD ----
+    const qty = parseInt(document.getElementById('addQty').value, 10) || 0;
+    const id  = nextId++;
+    activeProducts.push({ id, name, sku, category });
+    counts[id] = Math.max(0, qty);
+    rebuildSkuMap();
+    showFeedback(`➕ Added: ${name.length > 40 ? name.substring(0, 40) + '…' : name}`, 'success');
+  } else {
+    // ---- EDIT ----
+    const p = activeProducts.find(x => x.id === editingId);
+    if (p) {
+      Object.assign(p, { name, sku, category });
+      if (baseIds.has(p.id)) edits[p.id] = { name, sku, category }; // overlay for shipped products
+    }
+    rebuildSkuMap();
+    showFeedback(`✎ Updated: ${name.length > 40 ? name.substring(0, 40) + '…' : name}`, 'info');
+  }
 
+  editingId = null;
   persistState();
   renderTable();
   updateStats();
   applyFilters();
   closeModal('addModal');
-  showFeedback(`➕ Added: ${name.length > 40 ? name.substring(0, 40) + '…' : name}`, 'success');
   focusScanInput();
 }
 
@@ -885,12 +989,10 @@ function confirmDelete() {
   const id  = pendingDeleteId;
   const idx = activeProducts.findIndex(p => p.id === id);
   if (idx !== -1) {
-    const p   = activeProducts[idx];
-    const key = p.sku.toLowerCase().trim();
-    skuMap[key] = (skuMap[key] || []).filter(x => x !== id);
-    if (skuMap[key].length === 0) delete skuMap[key];
     activeProducts.splice(idx, 1);
     delete counts[id];
+    delete edits[id];      // drop any edit overlay for this product
+    rebuildSkuMap();
   }
   pendingDeleteId = null;
   persistState();
@@ -943,6 +1045,7 @@ async function doSendZapier() {
     items: scanned.map(p => ({
       sku:              p.sku,
       name:             p.name,
+      category:         p.category || 'Book',
       quantity:         Math.abs(counts[p.id]),
       transaction_type: counts[p.id] > 0 ? 'increment' : 'decrement',
     }))
@@ -973,11 +1076,12 @@ async function doSendZapier() {
 //  EXPORT EXCEL
 // ============================================================
 function generateExcel() {
-  const rows = [["SKU", "Item Name", "Warehouse", "OnHand", "ReOrder", "Quantity", "Transaction Type"]];
+  const rows = [["SKU", "Item Name", "Category", "Warehouse", "OnHand", "ReOrder", "Quantity", "Transaction Type"]];
   activeProducts.forEach(p => {
     rows.push([
       p.sku,
       p.name,
+      p.category || 'Book',
       "Columbus Office",
       "",
       "",
@@ -988,7 +1092,7 @@ function generateExcel() {
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws['!cols'] = [
-    { wch: 38 }, { wch: 72 }, { wch: 18 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 16 }
+    { wch: 38 }, { wch: 72 }, { wch: 14 }, { wch: 18 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 16 }
   ];
 
   const wb = XLSX.utils.book_new();
