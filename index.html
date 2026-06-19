@@ -148,6 +148,19 @@
   .filter-btn.active { background: #1a3c5e; color: white; border-color: #1a3c5e; }
   .filter-btn:hover:not(.active) { background: #f0f0f0; }
 
+  #categoryFilter {
+    padding: 7px 10px; border: 1px solid #ccc; border-radius: 5px;
+    font-size: 12px; font-weight: 600; color: #555; background: white;
+    cursor: pointer; outline: none; max-width: 180px;
+  }
+  #categoryFilter:focus { border-color: #1a3c5e; box-shadow: 0 0 0 2px rgba(26,60,94,0.1); }
+  .btn-addcat {
+    padding: 7px 10px; border: 1px dashed #1a3c5e; background: white;
+    color: #1a3c5e; border-radius: 5px; cursor: pointer;
+    font-size: 12px; font-weight: 700; transition: all 0.12s; white-space: nowrap;
+  }
+  .btn-addcat:hover { background: #e7f0fa; }
+
   /* BUTTONS */
   .btn {
     padding: 8px 16px; border: none; border-radius: 5px;
@@ -275,6 +288,9 @@
   .cat-badge.apparel  { background: #e7f0fa; color: #1a3c5e; border: 1px solid #b9d3ec; }
   .cat-badge.drinkware{ background: #fdeede; color: #8a4b00; border: 1px solid #f3c98a; }
   .cat-badge.other    { background: #eee;    color: #555;    border: 1px solid #ccc; }
+  .cat-badge.book     { background: #eef3f8; color: #5a7896; border: 1px solid #d5e1ec; }
+  td.cat-col { width: 120px; }
+  td.cat-col .cat-badge { margin-left: 0; }
   .form-field { display: flex; flex-direction: column; gap: 5px; }
   .form-field label { font-size: 12px; font-weight: 700; color: #555; text-transform: uppercase; letter-spacing: 0.04em; }
   .form-field input { padding: 8px 10px; border: 1px solid #ccc; border-radius: 5px; font-size: 13px; outline: none; width: 100%; }
@@ -350,6 +366,10 @@
       <button class="filter-btn"        onclick="setFilter('scanned')"  id="filter-scanned">Scanned (0)</button>
       <button class="filter-btn"        onclick="setFilter('zero')"     id="filter-zero">At Zero (83)</button>
     </div>
+    <select id="categoryFilter" onchange="setCategory(this.value)" title="Filter by category">
+      <option value="all">All Categories</option>
+    </select>
+    <button class="btn-addcat" onclick="promptNewCategory()" title="Add a new category">＋ Category</button>
   </div>
   <div class="toolbar-right">
     <button class="btn btn-primary" onclick="openAddModal()">＋ Add Product</button>
@@ -365,6 +385,7 @@
         <th>#</th>
         <th>Product Name</th>
         <th>SKU</th>
+        <th>Category</th>
         <th>Quantity</th>
         <th></th>
       </tr>
@@ -563,9 +584,14 @@ let pendingDeleteId  = null;
 let editingId        = null; // non-null while the modal is editing an existing product
 let edits            = {};   // { [baseProductId]: {name, sku, category} } overlay for edited base products
 
-let currentMode   = 'add';
-let currentFilter = 'all';
-let searchQuery   = '';
+let currentMode     = 'add';
+let currentFilter   = 'all';
+let currentCategory = 'all';
+let searchQuery     = '';
+let customCats      = [];   // user-defined categories that may have no products yet
+
+// Categories that ship with the app
+const DEFAULT_CATS = ['Book', 'Shirt', 'Sweatshirt', 'Mug', 'Other'];
 
 // IDs that ship with the app (vs. custom products added in-app)
 const baseIds = new Set(PRODUCTS.map(p => p.id));
@@ -574,6 +600,57 @@ const baseIds = new Set(PRODUCTS.map(p => p.id));
 const LS_REMOVED = 'ft_removed_ids_v2';
 const LS_CUSTOM  = 'ft_custom_products_v2';
 const LS_EDITS   = 'ft_edits_v2';
+const LS_CATS    = 'ft_categories_v2';
+
+// Distinct category list: defaults + in-use + user-added (case-insensitive de-dupe, Book first)
+function getCategories() {
+  const seen = new Map();
+  const add = c => {
+    const v = (c || '').trim();
+    if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
+  };
+  DEFAULT_CATS.forEach(add);
+  activeProducts.forEach(p => add(p.category));
+  customCats.forEach(add);
+  const list = [...seen.values()];
+  return list.sort((a, b) =>
+    a.toLowerCase() === 'book' ? -1 : b.toLowerCase() === 'book' ? 1 : a.localeCompare(b));
+}
+
+// Rebuild the category filter dropdown and the add/edit datalist from getCategories()
+function refreshCategoryOptions() {
+  const cats = getCategories();
+  const sel = document.getElementById('categoryFilter');
+  if (sel) {
+    const prev = currentCategory;
+    sel.innerHTML = '<option value="all">All Categories</option>' +
+      cats.map(c => {
+        const n = activeProducts.filter(p => (p.category || 'Book') === c).length;
+        return `<option value="${c.replace(/"/g, '&quot;')}">${c} (${n})</option>`;
+      }).join('');
+    sel.value = cats.includes(prev) || prev === 'all' ? prev : 'all';
+    if (sel.value !== prev) currentCategory = sel.value;
+  }
+  const dl = document.getElementById('categoryOptions');
+  if (dl) dl.innerHTML = cats.map(c => `<option value="${c.replace(/"/g, '&quot;')}"></option>`).join('');
+}
+
+// Add a brand-new category (available in dropdowns/datalist even before any product uses it)
+function promptNewCategory() {
+  const raw = (prompt('New category name:') || '').trim();
+  if (!raw) { focusScanInput(); return; }
+  const exists = getCategories().some(c => c.toLowerCase() === raw.toLowerCase());
+  if (!exists) {
+    customCats.push(raw);
+    persistState();
+    showFeedback(`＋ Category added: ${raw}`, 'success');
+  } else {
+    showFeedback(`Category "${raw}" already exists`, 'info');
+  }
+  refreshCategoryOptions();
+  setCategory(getCategories().find(c => c.toLowerCase() === raw.toLowerCase()) || 'all');
+  document.getElementById('categoryFilter').value = currentCategory;
+}
 
 // Rebuild the SKU → [ids] lookup from the current product list (call after any sku change)
 function rebuildSkuMap() {
@@ -592,6 +669,7 @@ function loadPersistedState() {
   const removedIds = new Set(JSON.parse(localStorage.getItem(LS_REMOVED) || '[]'));
   const customs    = JSON.parse(localStorage.getItem(LS_CUSTOM)  || '[]');
   edits            = JSON.parse(localStorage.getItem(LS_EDITS)   || '{}');
+  customCats       = JSON.parse(localStorage.getItem(LS_CATS)    || '[]');
 
   // clone base products so edits don't mutate the shipped catalog
   activeProducts = [
@@ -620,6 +698,7 @@ function persistState() {
   localStorage.setItem(LS_REMOVED, JSON.stringify(removed));
   localStorage.setItem(LS_CUSTOM,  JSON.stringify(customs));
   localStorage.setItem(LS_EDITS,   JSON.stringify(edits));
+  localStorage.setItem(LS_CATS,    JSON.stringify(customCats));
 }
 
 // ============================================================
@@ -629,6 +708,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadPersistedState();
   document.getElementById('sessionStart').textContent = new Date().toLocaleTimeString();
   renderTable();
+  refreshCategoryOptions();
   updateStats();
   focusScanInput();
   document.getElementById('btnZapier').disabled = false;
@@ -799,6 +879,12 @@ function setFilter(f) {
   focusScanInput();
 }
 
+function setCategory(cat) {
+  currentCategory = cat;
+  applyFilters();
+  focusScanInput();
+}
+
 function applyFilters() {
   activeProducts.forEach(p => {
     const row = document.getElementById(`row-${p.id}`);
@@ -806,6 +892,7 @@ function applyFilters() {
     let show = true;
     if (currentFilter === 'scanned' && counts[p.id] === 0) show = false;
     if (currentFilter === 'zero'    && counts[p.id] !== 0) show = false;
+    if (currentCategory !== 'all' && (p.category || 'Book') !== currentCategory) show = false;
     if (searchQuery && !p.name.toLowerCase().includes(searchQuery) && !p.sku.includes(searchQuery)) show = false;
     row.classList.toggle('hidden', !show);
   });
@@ -857,10 +944,10 @@ function renderTable() {
       <td class="num-col">${i + 1}</td>
       <td class="name-col">
         ${p.name}
-        ${categoryBadge(p.category)}
         ${p.dupNote ? `<span class="dup-badge" title="${p.dupNote}">⚠ Dup SKU</span>` : ''}
       </td>
       <td class="sku-col">${p.sku}</td>
+      <td class="cat-col">${categoryBadge(p.category)}</td>
       <td class="qty-col">
         <div class="qty-control">
           <button class="qty-btn minus" onclick="adjustQty(${p.id}, -1)" title="Subtract 1">−</button>
@@ -877,20 +964,23 @@ function renderTable() {
   });
   // Restore counts display after re-render
   activeProducts.forEach(p => updateRow(p.id));
+  refreshCategoryOptions();
 }
 
 // ============================================================
 //  CATEGORY BADGE
 // ============================================================
+function categoryClass(cat) {
+  const l = (cat || 'Book').trim().toLowerCase();
+  if (l === 'book') return 'book';
+  if (l === 'shirt' || l === 'sweatshirt' || l.includes('apparel')) return 'apparel';
+  if (l === 'mug' || l.includes('drinkware')) return 'drinkware';
+  return 'other';
+}
 function categoryBadge(category) {
-  const cat = (category || 'Book').trim();
-  if (!cat || cat.toLowerCase() === 'book') return '';   // books are the default — no badge
-  const l = cat.toLowerCase();
-  let cls = 'other';
-  if (l === 'shirt' || l === 'sweatshirt' || l.includes('apparel')) cls = 'apparel';
-  else if (l === 'mug' || l.includes('drinkware')) cls = 'drinkware';
+  const cat = (category || 'Book').trim() || 'Book';
   const safe = cat.replace(/</g, '&lt;');
-  return `<span class="cat-badge ${cls}">${safe}</span>`;
+  return `<span class="cat-badge ${categoryClass(cat)}">${safe}</span>`;
 }
 
 // ============================================================
